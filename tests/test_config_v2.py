@@ -11,7 +11,7 @@ import config
 
 
 def fixture():
-    data = yaml.safe_load((ROOT / "config.example.yaml").read_text())
+    data = yaml.safe_load((ROOT / "tests/legacy.yaml").read_text())
     data["schema_version"] = 2
     data["server"].pop("listen_ip")
     data["server"]["listen_ips"] = ["0.0.0.0", "::"]

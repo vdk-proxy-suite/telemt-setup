@@ -24,7 +24,7 @@ def load(path: Path) -> dict:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("invalid YAML")
-    return schema.validate(data, path)
+    return schema.deployment(data, path)
 
 
 def endpoint(value: str) -> tuple[str, int]:
@@ -297,6 +297,11 @@ def check_e2e_matrix(config, endpoint_id=None, selected_family="all", timeout=No
         print(f"{row['status']} {item['id']} {family} {check} {row['error_kind'] or ''}", flush=True)
         return value
     for item in items:
+        if item.get("strict_dns"):
+            ok = record(item, "all", None, "resolve", lambda: addressing.check_dns_families(
+                item["host"], item["port"], item["families"], timeout))
+            if not ok:
+                continue
         for family in item["families"]:
             if selected_family not in ("all", family):
                 results.append(dict(endpoint_id=item["id"], address_family=family, connect_address=None,

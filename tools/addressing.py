@@ -90,6 +90,21 @@ def resolve(value: str, port: int, selected_family: str, limit: int = 16) -> lis
     return addresses
 
 
+def check_dns_families(value, port, required, timeout):
+    for family in FAMILIES:
+        if family in required:
+            continue
+        try:
+            resolve_bounded(value, port, family, timeout)
+        except socket.gaierror as exc:
+            if exc.errno not in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", -5),
+                                 getattr(socket, "EAI_ADDRFAMILY", -9), 11001, 11004):
+                raise
+        else:
+            raise ValueError("unexpected DNS family")
+    return True
+
+
 def resolve_bounded(value: str, port: int, selected_family: str, timeout: float) -> list[str]:
     """Bound OS resolver latency without a non-daemon executor blocking shutdown."""
     results = queue.Queue(maxsize=1)

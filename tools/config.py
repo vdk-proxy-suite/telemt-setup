@@ -182,7 +182,9 @@ def validate_addresses_v2(data: dict) -> None:
     for item in items:
         if not isinstance(item, dict):
             raise ConfigError("link endpoint must be a mapping")
-        reject_unknown(item, {"id", "host", "port", "families"}, "link endpoint")
+        reject_unknown(item, {"id", "host", "port", "families", "strict_dns"}, "link endpoint")
+        if not isinstance(item.get("strict_dns", False), bool):
+            raise ConfigError("strict_dns must be boolean")
         name = item.get("id")
         if not isinstance(name, str) or not INSTANCE_RE.fullmatch(name) or name in ids:
             raise ConfigError("invalid or duplicate endpoint id")
@@ -206,6 +208,8 @@ def validate_addresses_v2(data: dict) -> None:
         except ValueError:
             pass
         else:
+            if item.get("strict_dns"):
+                raise ConfigError("strict_dns requires a DNS name")
             if families != [actual]:
                 raise ConfigError("endpoint family conflicts with literal host")
     if not isinstance(links.get("primary"), str) or links["primary"] not in ids:
@@ -223,7 +227,27 @@ def validate_addresses_v2(data: dict) -> None:
         raise ConfigError("outbound.prefer must be an enabled family")
 
 
+def deployment(data: dict, path: Path | None = None) -> dict:
+    if data.get("schema_version") != 2:
+        raise ConfigError("schema_version: 2 required; run tools/migrate_v2.py first")
+    return validate(data, path)
+
+
 def validate(data: dict, yaml_path: Path | None = None) -> dict:
+    if "endpoints" in data:
+        catalog = data.pop("endpoints")
+        if data.get("schema_version") != 2 or not isinstance(catalog, dict):
+            raise ConfigError("endpoints requires schema v2 and a mapping")
+        links = require_mapping(data, "links")
+        if "endpoints" in links:
+            raise ConfigError("choose a single endpoint catalogue")
+        port = require_mapping(data, "server").get("port")
+        entries = []
+        for key, entry in catalog.items():
+            if not isinstance(entry, dict) or set(entry) != {"host", "families"}:
+                raise ConfigError("endpoint requires host and families")
+            entries.append(dict(entry, id=key, port=port, strict_dns=True))
+        links["endpoints"] = entries
     reject_unknown(data, TOP_KEYS, "root")
     v2 = data.get("schema_version") == 2 and type(data.get("schema_version")) is int
     if "schema_version" in data and not v2:
@@ -576,7 +600,6 @@ def main() -> int:
     for command in ("validate", "get", "render"):
         item = sub.add_parser(command)
         item.add_argument("--config", type=Path, required=True)
-        item.add_argument("--legacy", action="store_true")
         if command == "get":
             item.add_argument("--key", required=True)
         if command == "render":
@@ -584,11 +607,7 @@ def main() -> int:
             item.add_argument("--existing-toml", type=Path)
     args = parser.parse_args()
     try:
-        data = validate(load_yaml(args.config), args.config)
-        if args.legacy and "instance" in data:
-            raise ConfigError("--legacy cannot operate on an isolated instance YAML")
-        if args.legacy:
-            guard_legacy_neighbors(data)
+        data = deployment(load_yaml(args.config), args.config)
         if args.command == "validate":
             print("configuration is valid")
         elif args.command == "get":

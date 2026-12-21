@@ -1,57 +1,43 @@
+schema_version: 2
 instance:
-  # Unique on this host; the same ZIP may serve multiple explicit IDs.
-  id: "main"
-
+  id: dev-dual
 install:
   version: "3.5.17"
-  architecture: "x86_64"
-  libc: "gnu"
-  sha256: "0570762ddcd79530d666b09e955b955bb52c9e134cc8b8ed1a0f50ad28d58a0e"
+  architecture: x86_64
+  libc: gnu
+  sha256: 0570762ddcd79530d666b09e955b955bb52c9e134cc8b8ed1a0f50ad28d58a0e
   manage_ufw: false
-
 server:
-  listen_ip: "0.0.0.0"
-  port: 443
+  listen_ips: ["0.0.0.0", "::"]
+  port: 24443
   max_connections: 256
-  api_listen: "127.0.0.1:9091"
-  metrics_listen: "127.0.0.1:9090"
-
+  api_listen: "127.0.0.1:24991"
+  metrics_listen: "127.0.0.1:24990"
+endpoints:
+  dual: {host: proxy.example.org, families: [ipv4, ipv6]}
+  v4: {host: proxy4.example.org, families: [ipv4]}
+  v6: {host: proxy6.example.org, families: [ipv6]}
 links:
-  # Replace with the public IPv4 address or DNS name of the new VM.
-  public_host: "CHANGE_ME"
-  public_port: 443
-
+  primary: dual
+# Inbound IPv6 does not require IPv6 egress through the SOCKS/Telegram route.
+outbound:
+  families: [ipv4]
+  prefer: ipv4
 proxy:
-  use_middle_proxy: true
-  log_level: "normal"
+  use_middle_proxy: false
+  log_level: normal
   modes:
     classic: false
     secure: false
     tls: true
-  tls_domain: "petrovich.ru"
+  tls_domain: front.example.org
   mask: true
   tls_emulation: true
-
-# Optional outbound route from Telemt to Telegram. An empty list preserves
-# Telemt's default direct egress. With SOCKS5 enabled, Telegram/DC/ME uses only
-# that unscoped route; TLS-front metadata and masking egress stay direct from
-# this VM automatically. No additional YAML routing fields are needed.
-upstreams: []
-# upstreams:
-#   - type: "socks5"
-#     address: "proxy.example.invalid:1080"
-#     username: "<PROXY_USER>"
-#     password: "<PROXY_PASSWORD>"
-#     weight: 1
-#     enabled: true
-
 users:
   hello:
-    # GENERATE creates a random 32-hex secret on first install and preserves it
-    # on idempotent reruns for the same username.
-    secret: "GENERATE"
+    secret: GENERATE
     ad_tag: null
     max_unique_ips: null
-
+upstreams: []
 probes:
-  timeout_seconds: 10
+  timeout_seconds: 15

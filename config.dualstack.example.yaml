@@ -40,7 +40,7 @@ proxy:
     classic: false
     secure: false
     tls: true
-  tls_domain: petrovich.ru
+  tls_domain: front.example.org
   mask: true
   tls_emulation: true
 users:

@@ -16,7 +16,13 @@ EXCLUDED_NAMES = {"AGENTS.md", "__pycache__", ".git", ".agents", "tests", "venv"
 def excluded(path: Path) -> bool:
     if any(part in EXCLUDED_NAMES for part in path.parts) or path.suffix in {".pyc", ".pcap", ".pcapng", ".zip", ".sha256", ".log"}:
         return True
-    return path.name.startswith("config") and path.suffix == ".yaml" and not path.name.endswith(".example.yaml")
+    if len(path.parts) == 1:
+        return path.name not in EXECUTABLE_NAMES | {
+            "README.md", "VERSION", "config.example.yaml", "config.dualstack.example.yaml",
+            "THIRD_PARTY_NOTICES.md", ".gitignore", ".gitattributes",
+        }
+    return len(path.parts) != 2 or {"tools": ".py", "lib": ".sh", "steps": ".sh",
+                                    "docs": ".md"}.get(path.parts[0]) != path.suffix
 
 
 def main() -> int:
@@ -27,6 +33,8 @@ def main() -> int:
     source = args.source.resolve()
     root_name = source.name
     files = sorted(path for path in source.rglob("*") if path.is_file() and not excluded(path.relative_to(source)))
+    if any(path.is_symlink() for path in files):
+        raise ValueError("release inputs must not be symlinks")
     with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in files:
             relative = path.relative_to(source)

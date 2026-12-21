@@ -19,7 +19,7 @@ import config as config_tool  # noqa: E402
 
 class ConfigTests(unittest.TestCase):
     def base_config(self) -> dict:
-        data = yaml.safe_load((ROOT / "config.example.yaml").read_text(encoding="utf-8"))
+        data = yaml.safe_load((ROOT / "tests/legacy.yaml").read_text(encoding="utf-8"))
         data["links"]["public_host"] = "proxy.example.invalid"
         return data
 

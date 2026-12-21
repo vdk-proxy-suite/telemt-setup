@@ -27,7 +27,7 @@ import instance as lifecycle
 
 class SchemaIsolationTests(unittest.TestCase):
     def data(self):
-        data = yaml.safe_load((ROOT / "config.example.yaml").read_text())
+        data = yaml.safe_load((ROOT / "tests/legacy.yaml").read_text())
         data["links"]["public_host"] = "proxy.example.invalid"
         return data
 
@@ -52,7 +52,7 @@ class SchemaIsolationTests(unittest.TestCase):
             with self.assertRaisesRegex(schema.ConfigError, "loopback"):
                 schema.validate(data)
 
-    def test_legacy_requires_explicit_selection_but_renderer_preserves_secrets(self):
+    def test_legacy_requires_migration_but_renderer_preserves_secrets(self):
         data = self.data()
         data.pop("instance")
         data["install"].update({"service_name": "telemt", "user": "telemt", "group": "telemt", "binary_path": "/bin/telemt", "config_path": "/etc/telemt/telemt.toml", "work_dir": "/opt/telemt", "backup_root": "/var/backups/telemt-setup", "state_root": "/var/lib/telemt-setup"})
@@ -60,7 +60,7 @@ class SchemaIsolationTests(unittest.TestCase):
             file = Path(temp) / "config.yaml"
             file.write_text(yaml.safe_dump(data))
             args = lifecycle.parser().parse_args(["all", "--config", str(file)])
-            with self.assertRaisesRegex(schema.ConfigError, "explicit --legacy"):
+            with self.assertRaisesRegex(schema.ConfigError, "migrate_v2"):
                 lifecycle.select(args)
         secret = __import__("secrets").token_hex(16)
         output = schema.render(schema.validate(data), {"hello": secret})
@@ -75,16 +75,17 @@ class SchemaIsolationTests(unittest.TestCase):
 
     def test_external_e2e_accepts_instance_and_yaml_without_linux_manifest(self):
         import healthcheck
-        data = self.data()
+        data = yaml.safe_load((ROOT / "config.example.yaml").read_text())
+        data["instance"]["id"] = "main"
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "config.yaml"
             file.write_text(yaml.safe_dump(data), encoding="utf-8")
             argv = ["healthcheck.py", "--scope", "e2e", "--instance", "main", "--config", str(file)]
-            with patch.object(sys, "argv", argv), patch.object(healthcheck, "check_e2e") as probe, patch.object(lifecycle, "read_manifest", side_effect=AssertionError("external e2e must not access Linux state")):
+            with patch.object(sys, "argv", argv), patch.object(healthcheck, "check_e2e_matrix", return_value={"summary": {"failed": 0, "passed": 1}}) as probe, patch.object(lifecycle, "read_manifest", side_effect=AssertionError("external e2e must not access Linux state")):
                 self.assertEqual(healthcheck.main(), 0)
                 probe.assert_called_once()
             argv[4] = "different"
-            with patch.object(sys, "argv", argv), patch.object(healthcheck, "check_e2e") as probe:
+            with patch.object(sys, "argv", argv), patch.object(healthcheck, "check_e2e_matrix", return_value={"summary": {"failed": 0, "passed": 1}}) as probe:
                 self.assertEqual(healthcheck.main(), 1)
                 probe.assert_not_called()
 
@@ -221,7 +222,7 @@ class LifecycleTests(unittest.TestCase):
             shutil.copy2(ROOT / filename, source / filename)
         for folder in ("tools", "lib", "steps"):
             shutil.copytree(ROOT / folder, source / folder, ignore=shutil.ignore_patterns("__pycache__"))
-        data = yaml.safe_load((ROOT / "config.example.yaml").read_text())
+        data = yaml.safe_load((ROOT / "tests/legacy.yaml").read_text())
         data["instance"]["id"] = name
         data["links"]["public_host"] = "proxy.example.invalid"
         data["server"].update(port=port, api_listen=f"127.0.0.1:{port+1}", metrics_listen=f"127.0.0.1:{port+2}")

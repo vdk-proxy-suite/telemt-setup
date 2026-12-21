@@ -340,7 +340,13 @@ class Instance:
                 for source in (self.source / folder).iterdir():
                     if source.is_file() and source.suffix in {".py", ".sh"}:
                         write_private(dest / source.name, source.read_text(encoding="utf-8"), 0o755)
-        write_private(self.config, yaml.safe_dump(self.data, sort_keys=False))
+        saved = self.data
+        entries = saved.get("links", {}).get("endpoints", [])
+        if entries and all(e.get("strict_dns") and e["port"] == saved["server"]["port"] for e in entries):
+            saved = dict(saved, links=dict(saved["links"]))
+            saved["links"].pop("endpoints")
+            saved["endpoints"] = {e["id"]: dict(host=e["host"], families=e["families"]) for e in entries}
+        write_private(self.config, yaml.safe_dump(saved, sort_keys=False))
 
     def active(self):
         return run("systemctl", "is-active", "--quiet", self.p["service_name"] + ".service", check=False, capture=True).returncode == 0
@@ -559,17 +565,32 @@ class Instance:
         self.manifest["status"] = "installed"
         self.save()
 
+    def check_identity(self):
+        path = Path(self.p["config_path"])
+        if not path.exists():
+            if self.active():
+                raise schema.ConfigError("active instance missing TOML; restore it before update")
+            return {}
+        import tomllib
+        old = tomllib.loads(path.read_text(encoding="utf-8"))
+        secrets_by_name = schema.existing_secrets(path)
+        users = old.get("access", {}).get("users", {})
+        if not users or set(users) != set(secrets_by_name):
+            raise schema.ConfigError("invalid existing user secrets; restore TOML before update")
+        if old.get("censorship", {}).get("tls_domain", "") != (self.data["proxy"].get("tls_domain") or ""):
+            raise schema.ConfigError("keep existing tls_domain to preserve Fake-TLS links")
+        for name, value in secrets_by_name.items():
+            user = self.data["users"].get(name)
+            if user and user["secret"] != "GENERATE" and user["secret"].lower() != value.lower():
+                raise schema.ConfigError("existing secret mismatch; use GENERATE to retain it")
+        return secrets_by_name
+
     def configure(self):
         if self.active():
             raise schema.ConfigError("step 2 refuses an active instance; run step 0 first")
         if self.manifest.get("uid") is None or not Path(self.p["binary_path"]).is_file():
             raise schema.ConfigError("run step 1 before step 2")
-        old_secrets = schema.existing_secrets(Path(self.p["config_path"]))
-        if Path(self.p["config_path"]).exists():
-            import tomllib
-            old = tomllib.loads(Path(self.p["config_path"]).read_text(encoding="utf-8"))
-            if old.get("censorship", {}).get("tls_domain", "") != self.data["proxy"].get("tls_domain", ""):
-                print("WARNING: tls_domain changed; existing Fake-TLS links become invalid")
+        old_secrets = self.check_identity()
         write_private(self.p["config_path"], schema.render(self.data, old_secrets), 0o640)
         os.chown(self.p["config_path"], 0, self.manifest["gid"])
         self.claim("runtime")
@@ -931,7 +952,7 @@ def select(args):
     if config is not None:
         data = schema.validate(schema.load_yaml(config), config)
         if "instance" not in data:
-            raise schema.ConfigError("instance.id is required; old YAML requires explicit --legacy")
+            raise schema.ConfigError("instance.id is required; run tools/migrate_v2.py first")
         instance_id = data["instance"]["id"]
         if args.instance and args.instance != instance_id:
             raise schema.ConfigError("--instance conflicts with config instance.id")
@@ -939,6 +960,8 @@ def select(args):
         instance_id = args.instance
     else:
         raise schema.ConfigError("select an instance with --instance or --config")
+    if data is not None and data.get("schema_version") != 2:
+        raise schema.ConfigError("schema_version: 2 required; run tools/migrate_v2.py first")
     return instance_id, data
 
 
@@ -965,13 +988,14 @@ def main(argv=None):
             return 0
         if instance.data is None:
             guard_path(instance.config, private=True)
-            instance.data = schema.validate(schema.load_yaml(instance.config), instance.config)
+            instance.data = schema.deployment(schema.load_yaml(instance.config), instance.config)
         if args.command in MUTATING:
             instance.register(args.update_existing)
             instance.verify()
         else:
             instance.verify()
         if args.command in {"all", "update", "reconfigure", "0"}:
+            instance.check_identity()
             instance.backup(stop=True)
             rollback_allowed = True
         if args.command in {"all", "update", "reconfigure", "0", "1", "2", "3"}:

@@ -30,7 +30,7 @@ def free_port():
 
 
 def run(binary):
-    pinned = config.load_yaml(ROOT / "config.example.yaml")["install"]["version"]
+    pinned = config.load_yaml(ROOT / "tests/legacy.yaml")["install"]["version"]
     assert pinned in subprocess.check_output([binary, "--version"], text=True)
     with tempfile.TemporaryDirectory(prefix="telemt-addressing-") as temporary:
         root = Path(temporary)
@@ -87,7 +87,7 @@ def run(binary):
                                           ("v6-egress", ["127.0.0.1", "::1"], "127.0.0.1"),
                                           ("socks-fail-closed", ["127.0.0.1", "::1"], "127.0.0.1")):
                 work = root / name; work.mkdir()
-                data = config.load_yaml(ROOT / "config.example.yaml")
+                data = config.load_yaml(ROOT / "tests/legacy.yaml")
                 data["schema_version"] = 2
                 data["server"].pop("listen_ip")
                 proxy_port, api_port, metrics_port = free_port(), free_port(), free_port()

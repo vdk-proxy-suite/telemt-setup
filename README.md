@@ -9,6 +9,62 @@ permissions, health-check и отдельный cleaner.
 Это неофициальный установщик. Бинарник Telemt в ZIP не включён: setup скачивает
 официальный закреплённый релиз и проверяет SHA-256.
 
+## Переход на 2.0.0
+
+Установка и обновление принимают только именованные профили `schema_version: 2`.
+На каждый ID распакуйте отдельную копию. До остановки сохраните закрытую
+резервную копию рабочего YAML, TOML с действующими секретами, старого установщика и состояния
+экземпляра. Для миграции используйте действующий YAML с сервера.
+Новый файл создаётся вне установщика с правами 0600 без перезаписи.
+
+```bash
+umask 077
+python3 tools/migrate_v2.py --config /secure/current.yaml --output /secure/new.yaml \
+  --dns proxy.example.org proxy4.example.org proxy6.example.org
+```
+
+Если старый профиль слушает только wildcard IPv4, осознанно добавьте
+`--dual-stack` для открытия IPv6. Проверьте UFW и внешний firewall.
+Автоматическая миграция поддерживает x86_64 GNU и одинаковые публичный
+и локальный порты. Сохраните имена пользователей и `tls_domain`.
+`GENERATE` повторно использует секрет из действующего TOML.
+
+Проверьте новый YAML локально, особенно ID, порты, ACL и маршруты.
+Обновление прерывает работу выбранной службы. Выполняйте по одному экземпляру.
+
+```bash
+sudo ./setuptelemt.sh update --config /secure/new.yaml --update-existing
+sudo ./setuptelemt.sh healthcheck --instance main
+# Если требуется откат, укажите тот же ID
+sudo ./setuptelemt.sh rollback --instance main
+```
+
+## DNS-каталог и экспорт 2.0.0
+
+В `config.example.yaml` заданы три DNS-имени для одного instance.
+При `strict_dns: true` E2E дополнительно проверяет, что системный resolver
+не отдаёт адрес другой семьи для одноадресного профиля. Проверяйте на хосте
+с IPv4 и IPv6. Тайм-аут не считается подтверждением отсутствия записи.
+Для каждого instance сохраните существующие port, users, tls_domain и upstreams.
+Подставьте реальные имена в приватную копию. Изменение адреса подключения
+не требует сертификата ACME для Telemt.
+
+```bash
+umask 077
+python3 tools/export_links.py --config /secure/first.yaml --config /secure/second.yaml \
+  --user hello --mode tls --output "$HOME/routes.json"
+```
+
+Повторите `--config` для каждого экземпляра. Выбирайте `--mode tls` (по
+умолчанию), `secure` либо `classic`. Фильтр `--endpoint` ограничивает выбор
+одним ID. Для TXT, JSON и CSV нужны активные локальные API. Экспорт сверяет
+пользователей и секрет с каждым instance и прекращается при несовпадении.
+TXT содержит tg://, JSON и CSV также включают HTTPS-ссылку Telegram.
+Обе формы содержат секрет. Используйте новый файл вне каталога установщика
+в закрытой папке. Для инвентаризации без секретов используйте расширение
+`.md`, оно читает только YAML. Повторяющиеся пары host и port отклоняются.
+Не публикуйте результаты экспорта.
+
 ## IPv4, IPv6 и доменные ссылки (1.4.0)
 
 `config.dualstack.example.yaml` использует `schema_version: 2`: несколько
@@ -55,7 +111,6 @@ IPv4-only parent. Для локального 3proxy → HTTP(S) parent сохр
 
 В v2 при TLS-emulation этот scoped TLS-front route создаётся и без SOCKS,
 чтобы выбор IPv6-only Telegram egress не отключал получение TLS metadata.
-В v1 поведение без upstream остаётся прежним.
 
 `proxy.tls_domain` — домен маскировки, а `links.*.host` — адрес подключения.
 Менять tls_domain на собственный домен или выпускать ACME сертификат для
@@ -119,17 +174,16 @@ sudo apt-get install --no-upgrade -y python3 python3-yaml
 Затем:
 
 ```bash
-unzip telemt-setup-standalone-1.4.1.zip
+unzip telemt-setup-standalone-2.0.0.zip
 cd telemt-setup
 cp config.example.yaml config.yaml
 nano config.yaml
 sudo ./setuptelemt.sh all
 ```
 
-В `config.yaml` задайте уникальный на этой VM `instance.id` (например `main`)
-и обязательно замените `links.public_host` на публичный IPv4 или
-DNS-имя VM. Пример по умолчанию поднимает TLS-only MTProto Proxy на TCP/443 с
-Fake-TLS/SNI `petrovich.ru`, Middle Proxy и общим лимитом 256 соединений.
+В `config.yaml` задайте уникальный на этой VM `instance.id` (например `main`).
+Замените все три `endpoints.*.host` и `proxy.tls_domain`. Пример использует
+порт 24443, TLS-only, прямое соединение без Middle Proxy и лимит 256 соединений.
 
 Готовые ссылки содержат credentials и поэтому выводятся только явно:
 
@@ -349,17 +403,11 @@ drop-ins приводят к отказу. Стандартный `/var/log` roo
 sudo ./setuptelemt.sh update --config config.yaml --update-existing
 ```
 
-Системная идентичность и secrets сохраняются. Новый экземпляр требует нового
-ID. Старый сервис с YAML без `instance` запускается только с `--legacy`, например
-`sudo ./setuptelemt.sh all --legacy --config /secure/legacy.yaml`. Это сохраняет
-его прежние пути и secrets; автоматического присвоения старых ресурсов нет.
-Legacy cleanup также требует `--legacy` и проверяет отсутствие пересечения с
-ресурсами зарегистрированных экземпляров. Обычная legacy-установка и новый
-именованный экземпляр могут работать рядом на разных портах.
+Новый экземпляр требует уникального ID.
 
 Для переноса создайте новый ID с отдельными портами и перенесите нужные secrets
 из старого защищённого TOML в YAML с режимом `0600`. Проверьте новые ссылки,
-после чего отдельно выведите старую установку через её явный legacy-cleanup.
+после чего отдельно выведите старую установку её собственным установщиком.
 Изменение TLS-домена требует новых Fake-TLS ссылок. `GENERATE` нового ID не
 импортирует старые secrets автоматически.
 
@@ -433,125 +481,6 @@ Manifest и установленный cleaner сохраняются для п�
 
 В ZIP намеренно отсутствуют binary Telemt, `config.yaml`, secrets, venv, Git,
 PCAP, runtime cache и отчёты тестовых прогонов.
-
-## Изменения версии 1.4.1
-
-- Закреплён официальный Telemt 3.5.17 (x86_64 GNU); SHA-256 сверен с asset
-  digest GitHub, официальным checksum-файлом и локальным хешем архива
-- Upstream расширил API состояния конфигурации и отображение пользовательских
-  лимитов; используемые setup API пользователей, readiness и upstream-quality
-  сохраняют совместимость
-- YAML v1/v2, secrets, IPv4/IPv6/DNS-ссылки и scoped TLS-front routing сохранены
-- Новые API остаются за существующим loopback bind; наружу API не открывается
-- Для существующего профиля нужно обновить оба install.version и install.sha256;
-  скачивание нового setup само по себе не меняет pin в вашем приватном YAML
-
-## Изменения версии 1.4.0
-
-- YAML v2: несколько IPv4/IPv6 binds, DNS/IP endpoint catalogue и primary
-- Явная outbound policy отделяет входящий IPv6 от Telegram egress
-- Старые YAML и secrets сохраняются; native Telemt остаётся закреплённым 3.5.16
-- Каталог ссылок с проверкой активных secrets, IPv6 URL и CLI-фильтром endpoint
-- E2E-матрица по адресам/семьям, ограниченные timeout, JSON без credentials
-- VM-проверка всех binds и MainPID, API/metrics на IPv6 loopback
-- Семейства UFW, ownership, восстановление firewall при rollback и явный rollback CLI
-- Windows/Linux unit tests и disposable WSL runtime; Telegram client acceptance
-  выполняется на dev-стенде до переключения production
-
-## Изменения версии 1.3.2
-
-- Закреплён официальный Telemt 3.5.16 для Ubuntu x86_64 GNU
-- SHA-256 release asset сверен с официальным checksum-файлом, GitHub asset
-  digest и независимо вычисленным локальным хешем
-- Сохранены YAML-схема, secrets существующих пользователей и разделение
-  unscoped SOCKS5 / scoped direct для TLS-front; WEB-возможности не включаются
-- Сохранена дополнительная проверка наблюдаемой DC latency для SOCKS5:
-  начальный ответ readiness сам по себе не подтверждает Telegram-связность
-- В upstream управление conntrack теперь выключено по умолчанию; установщик
-  не включает его и не добавляет привилегий сервису
-
-## Изменения версии 1.3.1
-
-- Исправлен порядок проверки владения UFW: повреждённая запись правила или
-  marker другого экземпляра отклоняются до остановки unit и удаления файлов
-- Одна проверка manifest применяется к lifecycle, cleanup dry-run и удалению
-  правила; корректные правила и существующая политика сохранения не изменены
-
-## Изменения версии 1.3.0
-
-- Сквозная изоляция по `instance.id`: user/unit, binary, TOML, data, staging,
-  backups, логи и установленный код
-- Единый выбор экземпляра и полный lifecycle, включая отдельные шаги
-- JSON ownership manifest, защита конфликтов и rollback при ошибке
-- Работа после удаления распаковки, повторный cleanup без YAML, отдельные
-  флаги удаления логов и общих компонентов
-- Явный legacy-режим без автоматического присвоения старых ресурсов
-
-## Изменения версии 1.2.5
-
-- Закреплён официальный Telemt 3.5.7 для Ubuntu x86_64 GNU
-- SHA-256 release asset сверен с официальным checksum-файлом, GitHub asset
-  digest и независимо вычисленным локальным хешем
-- Сохранена прежняя YAML-схема и разделение direct/SOCKS5/scoped TLS-front;
-  дополнительные WEB-возможности не включаются
-
-## Изменения версии 1.2.4
-
-- В шапке README добавлена ссылка на оригинальный репозиторий Telemt
-- Закреплённая версия Telemt и поведение установщика не изменены
-
-## Изменения версии 1.2.3
-
-- Закреплён официальный Telemt 3.5.5 для Ubuntu x86_64 GNU
-- SHA-256 release asset сверен с официальным checksum-файлом, GitHub asset
-  digest и независимо вычисленным локальным хешем
-- Подтверждена совместимость strict TOML, SOCKS5/ME, scoped direct для TLS-front,
-  readiness и upstream-quality API без изменения внешней YAML-схемы
-- В Telemt переименованы четыре пользовательских Prometheus-счётчика с
-  добавлением суффикса `_total`; healthcheck установщика от их имён не зависит,
-  но внешние Prometheus/Grafana-запросы могут потребовать обновления
-
-## Изменения версии 1.2.2
-
-- Без изменения внешнего YAML добавлено жёсткое разделение маршрутов: Telegram
-  DC/ME остаются на unscoped SOCKS5, TLS-front metadata fetch использует только
-  внутренний scoped direct с `strict_route = true`
-- Маскировочная переадресация и TLS-front обращения документированы как прямой
-  egress VM; SOCKS5 больше не обязан разрешать доступ к `tls_domain`
-- Сохранено прежнее поведение без upstream; исправлен рендеринг конфигураций без
-  явно заданного `tls_domain`. Scoped direct создаётся только при TLS-emulation
-- VM healthcheck теперь требует healthy unscoped SOCKS5 с наблюдаемой DC latency
-  и не принимает начальный health или TLS-direct за исправный Telegram-маршрут
-
-## Изменения версии 1.2.1
-
-- Закреплён официальный Telemt 3.5.3 для Ubuntu x86_64 GNU
-- SHA-256 release asset обновлён и независимо сверен с официальным checksum
-- Сгенерированный strict TOML, SOCKS5/ME и readiness API проверены на
-  совместимость без изменения конфигурации
-
-## Изменения версии 1.2.0
-
-- Добавлен опциональный список SOCKS5 `upstreams` с генерацией корневых
-  `[[upstreams]]` в Telemt TOML
-- Существующие YAML без `upstreams` сохраняют прямой исходящий маршрут
-- Добавлены строгая проверка endpoint/credentials, требование `chmod 600` для
-  YAML с паролем и unit-тесты генератора
-- VM healthcheck теперь проверяет readiness Telemt и наличие здорового upstream
-
-## Изменения версии 1.1.1
-
-- Production-профили `config.<ssh-alias>.yaml` и локальный `AGENTS.md`
-  исключаются из Git и standalone ZIP
-- Release builder исключает все боевые `config*.yaml`, сохраняя публичный
-  `config.example.yaml`
-
-## Изменения версии 1.1.0
-
-- исправлена проверка GNU libc при включённом `pipefail`: `ldd` теперь не
-  получает ложный `SIGPIPE` от комбинации `head` и `grep -q`
-- повторный `setuptelemt.sh all` после обновления системной glibc снова
-  корректно применяет технические изменения YAML с сохранением secrets
 
 ## Источники
 
